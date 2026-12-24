@@ -89,44 +89,43 @@ typedef enum Token {
     TK_NOT_FOUND
 } Token;
 
-
-extern char* tokenToString[TK_NOT_FOUND];
+extern char *tokenToString[TK_NOT_FOUND];
 
 extern bool tkSInit;
 extern bool shouldPrint;
 
 // Trie Node
 typedef struct TrieNode {
-    struct TrieNode* children[ALPHABET_SIZE];
+    struct TrieNode *children[ALPHABET_SIZE];
     int isEndOfWord; // Flag to indicate end of word
     Token tokenType;
 } TrieNode;
 
 //Trie
-typedef struct Trie{
-    struct TrieNode* root;
+typedef struct Trie {
+    struct TrieNode *root;
 } Trie;
 
 // Each entry in the symbol table
-typedef struct SymbolTableEntry{
+typedef struct SymbolTableEntry {
     char lexeme[BUFFER_SIZE];
     Token tokenType;
     double valueIfNumber;
 } SymbolTableEntry;
 
-// The Symbol Table 
-typedef struct SymbolTable{
+// The Symbol Table
+typedef struct SymbolTable {
     int capacity, size;
-    SymbolTableEntry** table;
+    SymbolTableEntry **table;
 } SymbolTable;
 
-typedef struct llnode{
-    SymbolTableEntry* STE;
+typedef struct llnode {
+    SymbolTableEntry *STE;
     int lineNumber;
-    struct llnode* next;
+    struct llnode *next;
 } tokenInfo;
 
-typedef struct linkedList{
+typedef struct linkedList {
     int count;
     tokenInfo *head, *tail;
 } linkedList;

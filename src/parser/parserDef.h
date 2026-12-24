@@ -20,7 +20,7 @@
 #define MAX_RULE_LENGTH 512
 #define INITIAL_CHILDREN_CAPACITY 10
 
-typedef enum NonTerminal{
+typedef enum NonTerminal {
     program,
     otherFunctions,
     mainFunction,
@@ -44,7 +44,7 @@ typedef enum NonTerminal{
     definetypestmt,
     fieldDefinition,
     fieldType,
-    fieldDefinitions, 
+    fieldDefinitions,
     moreFields,
     global_or_not,
     assignmentStmt,
@@ -77,68 +77,67 @@ typedef enum NonTerminal{
     NT_NOT_FOUND
 } NonTerminal;
 
-extern char* nonTerminalToString[NT_NOT_FOUND];
+extern char *nonTerminalToString[NT_NOT_FOUND];
 
-typedef struct grammarSymbol{
+typedef struct grammarSymbol {
     bool isNonTerminal;
-    union{
+    union {
         NonTerminal nt;
         Token t;
     } tOrNt;
 } grammarSymbol;
 
 typedef struct symbolListNode {
-    grammarSymbol* symb;
-    struct symbolListNode* prev;
-    struct symbolListNode* next;
+    grammarSymbol *symb;
+    struct symbolListNode *prev;
+    struct symbolListNode *next;
 } symbolListNode;
 
-typedef struct symbolList{
-    symbolListNode* head;
-    symbolListNode* tail;
+typedef struct symbolList {
+    symbolListNode *head;
+    symbolListNode *tail;
     int count;
 } symbolList;
 
-typedef struct grammarRule{
-    grammarSymbol* lhs;
-    symbolList* rhs;
+typedef struct grammarRule {
+    grammarSymbol *lhs;
+    symbolList *rhs;
 } grammarRule;
 
-extern grammarRule* Grammar[MAX_GRAMMAR_RULES];
-extern int  numOfRules;
+extern grammarRule *Grammar[MAX_GRAMMAR_RULES];
+extern int numOfRules;
 
-typedef struct ffRhsNode{
+typedef struct ffRhsNode {
     Token tk;
-    struct ffRhsNode* next;
+    struct ffRhsNode *next;
 } ffRhsNode;
 
-typedef struct ffRhs{
-    ffRhsNode* head;
-    ffRhsNode* tail;
+typedef struct ffRhs {
+    ffRhsNode *head;
+    ffRhsNode *tail;
 } ffRhs;
 
+extern ffRhs **First;
+extern ffRhs **Follow;
+extern ffRhs **AutoFirst;
+extern ffRhs **AutoFollow;
 
-extern ffRhs** First;
-extern ffRhs** Follow;
-extern ffRhs** AutoFirst;
-extern ffRhs** AutoFollow;
-
-extern grammarRule*** parseTable;
+extern grammarRule ***parseTable;
 
 extern bool grmRead;
 extern bool ntInit;
 extern bool ffInit;
 extern bool ptInit;
 
-typedef struct pTreeNode{
-    grammarSymbol* symbol;
-    SymbolTableEntry* ste;
-    struct pTreeNode** children;
+typedef struct pTreeNode {
+    grammarSymbol *symbol;
+    SymbolTableEntry *ste;
+    struct pTreeNode **children;
     int capacity, size, lineNumber;
 } pTreeNode;
 
-typedef struct pTree{
-    pTreeNode* root;
+typedef struct pTree {
+    pTreeNode *root;
 } pTree;
 
 #endif

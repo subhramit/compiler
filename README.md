@@ -399,6 +399,26 @@ python tests/test_compiler.py --compiler build/compiler --cc path/to/toolchain
 
 Use `build/compiler.exe` on Windows. The integration suite contains 111 cases; the POSIX-only executable toolchain shim test is skipped on Windows. The separate frontend suite contains 54 cases. The assembly-backend suite has been verified with Zig on Windows and GCC on Linux/WSL; Linux runs also verify that native compilation accepts assembly inputs only.
 
+### C formatting
+
+The C sources, headers, and `src/compiler/assembly.inc` follow `.clang-format`. Use the pinned formatter version shared with CI:
+
+```sh
+python -m pip install -r requirements-format.txt
+python scripts/format.py --check
+python scripts/format.py --fix
+```
+
+The check reports formatting differences; `--fix` applies them to tracked C files. CI runs the check as a separate job. The LLVM-based style uses:
+
+- Four-space indentation and continuation indentation, with spaces instead of tabs.
+- A space before control-statement parentheses: `if (...)`, `for (...)`, `while (...)`, and `switch (...)`.
+- Attached braces and multiline function, conditional, and loop bodies.
+- Spaces around binary operators and after commas, with compact parentheses and array subscripts.
+- Pointer declarations such as `char *name`, a 100-column line limit, and a final newline.
+
+Formatting preserves include order and existing control-flow structure.
+
 ### Legacy frontend menu
 
 ```sh

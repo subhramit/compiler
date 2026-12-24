@@ -16,7 +16,6 @@
 #include "../lexer/lexer.h"
 #include "parserDef.h"
 
-
 /* Parse a file path (not source text). Returns NULL on any frontend/file error.
  * Adds the number of errors to *errors when non-NULL; initialize it to zero
  * for a per-call count. Diagnostics are reported to stderr, independently of
@@ -25,7 +24,7 @@
  * Define COMPILER_ROOT as a quoted repository path for grammar lookup outside
  * the repository (cwd-relative grammar takes precedence).
  */
-pTree* parseSourceFile(const char *input, int *errors);
+pTree *parseSourceFile(const char *input, int *errors);
 
 /* Releases the tree, its nodes, symbols and child arrays. STE pointers are
  * borrowed (lexer globals or shared epsilon); consumers must not free them.
@@ -33,6 +32,6 @@ pTree* parseSourceFile(const char *input, int *errors);
  */
 void freeParseTree(pTree *tree);
 
-void parseInputSourceCode(char* inpFile, char* opFile);
+void parseInputSourceCode(char *inpFile, char *opFile);
 
 #endif
