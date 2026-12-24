@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+env:
+  CFLAGS: -std=c11 -O2 -Wall -Wextra -Wstrict-prototypes -Wpedantic -Werror
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

@@ -2,10 +2,12 @@
 
 Builds a temporary harness; leaves no build products or fixtures in the repo.
 The compiler argument may be an absolute GCC/Clang-compatible executable path.
+CFLAGS overrides the default C11 warning flags, including for both harness builds.
 """
 
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -13,6 +15,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS = r'''
 #include "src/parser/parser.h"
+/* Regression checks must remain active with release-mode compiler flags. */
+#undef NDEBUG
 #include <assert.h>
 #include <math.h>
 
@@ -66,6 +70,7 @@ int main(int argc, char **argv) {
 
 def main():
     compiler = sys.argv[1] if len(sys.argv) > 1 else "gcc"
+    flags = shlex.split(os.environ.get("CFLAGS", "-std=c11 -Wall -Wextra"))
     with tempfile.TemporaryDirectory(prefix="compiler-frontend-") as directory:
         work = Path(directory)
         source = work / "harness.c"
@@ -73,7 +78,7 @@ def main():
         source.write_text(HARNESS)
         command = [
             compiler, *(["cc"] if Path(compiler).stem.lower() == "zig" else []),
-            "-std=c11", "-Wall", "-Wextra", f"-I{ROOT}", str(source),
+            *flags, f"-I{ROOT}", str(source),
             str(ROOT / "src/lexer/lexer.c"), str(ROOT / "src/parser/parser.c"),
             "-lm", "-o", str(binary),
         ]

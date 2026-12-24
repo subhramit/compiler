@@ -10,11 +10,12 @@ if not defined TOOL set "TOOL=gcc"
 set "SUBCOMMAND="
 for %%I in ("%TOOL%") do if /i "%%~nI"=="zig" set "SUBCOMMAND=cc"
 set "TOOL_C=%TOOL:\=/%"
+if not defined CFLAGS set "CFLAGS=-std=c11 -O2 -Wall -Wextra"
 if not exist "%ROOT%build" mkdir "%ROOT%build"
 if errorlevel 1 exit /b 1
 "%TOOL%" %SUBCOMMAND% -c -x assembler-with-cpp "%ROOT%src/runtime/runtime.S" -o "%ROOT%build/runtime.o"
 if errorlevel 1 exit /b 1
-"%TOOL%" %SUBCOMMAND% -std=c11 -O2 -Wall -Wextra "-DCOMPILER_ROOT=\"%ROOT%\"" "-DDEFAULT_CC=\"%TOOL_C%\"" "-DDEFAULT_RUNTIME=\"%ROOT%build/runtime.o\"" "%ROOT%src/lexer/lexer.c" "%ROOT%src/parser/parser.c" "%ROOT%src/compiler/compiler.c" "%ROOT%src/platform/platform.c" "%ROOT%driver.c" -lm -o "%ROOT%build/compiler.exe"
+"%TOOL%" %SUBCOMMAND% %CFLAGS% "-DCOMPILER_ROOT=\"%ROOT%\"" "-DDEFAULT_CC=\"%TOOL_C%\"" "-DDEFAULT_RUNTIME=\"%ROOT%build/runtime.o\"" "%ROOT%src/lexer/lexer.c" "%ROOT%src/parser/parser.c" "%ROOT%src/compiler/compiler.c" "%ROOT%src/platform/platform.c" "%ROOT%driver.c" -lm -o "%ROOT%build/compiler.exe"
 if errorlevel 1 exit /b 1
 echo Built "%ROOT%build/compiler.exe"
 echo Runtime: "%ROOT%build/runtime.o"
