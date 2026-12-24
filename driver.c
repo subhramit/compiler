@@ -64,11 +64,11 @@ static int legacy(const char *input, const char *output)
         shouldPrint = true;
         switch (choice) {
         case 0: return 0;
-        case 1: removeComments((char *)input, (char *)output); break;
+        case 1: removeComments((char *)input); break;
         case 2: {
             FILE *fp = fopen(input, "rb");
             if (!fp) { perror(input); return 1; }
-            linkedList *tokens = LexInput(fp, (char *)output);
+            linkedList *tokens = LexInput(fp);
             if (tokens) printTokensOnConsole(tokens);
             fclose(fp);
             if (tokens) {

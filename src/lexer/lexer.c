@@ -24,7 +24,7 @@ static SymbolTable* lexerSymbols;
 static Trie* lexerKeywords;
 
 
-TrieNode* createTrieNode() {
+TrieNode* createTrieNode(void) {
     /*
         Function to create a new Trie node; The trie data structure will be used for fast and efficient lookup of keywords
     */ 
@@ -41,7 +41,7 @@ TrieNode* createTrieNode() {
     return newNode;
 }
 
-Trie* createTrie(){
+Trie* createTrie(void){
     /*
         Function to create a new Trie and its root node
     */ 
@@ -88,7 +88,7 @@ Token searchKeyword(Trie* myTrie, const char* word) {
     return TK_NOT_FOUND;
 }
 
-SymbolTable* createSymbolTable(){
+SymbolTable* createSymbolTable(void){
     /*
         Create a new Symbol Table and allocate some initial capacity.
         We will resize as needed.
@@ -155,7 +155,7 @@ SymbolTableEntry* searchToken(SymbolTable* ST, char* lxm){
     return NULL;
 }
 
-linkedList* createNewList(){
+linkedList* createNewList(void){
     // Create a linked list for storing tokens tokenized by the Lexer
     linkedList* myList = (linkedList*) malloc(sizeof(linkedList));
     if(!(myList)){
@@ -1432,7 +1432,7 @@ void initializeKeywordsLookup(Trie* keywordsLookup){
     insertKeyword(keywordsLookup, "else", ELSE);
 }
 
-void initializeTokenToString(){
+void initializeTokenToString(void){
     // Initializes the array tokenToString that'll be used to retrieve the corresponding string for a given token's enum.
     if(tkSInit) return;
     tkSInit=true;
@@ -1542,7 +1542,7 @@ linkedList* getAllTokens(FILE* fp){
 
 
 
-void removeComments(char* testcaseFile, char* cleanFile) {
+void removeComments(char* testcaseFile) {
 
     FILE* inputfile = fopen(testcaseFile, "r"); //should be changed to "rb" if our language has a different file extension
 
@@ -1552,7 +1552,7 @@ void removeComments(char* testcaseFile, char* cleanFile) {
     }
 
     char buf[4096]; //buffer to temporarily hold lines
-    // FILE* outputfile = fopen(cleanFile, "w");
+
     char* commentSym;
     
     while(fgets(buf, sizeof(buf), inputfile) != NULL) { //loop through each line
@@ -1563,11 +1563,11 @@ void removeComments(char* testcaseFile, char* cleanFile) {
             *(commentSym+1) = '\0'; //truncate the rest of the line
         }
         printf("%s",buf);
-        // fputs(buf, outputfile); //copy the modified line
+
     }
 
     fclose(inputfile);
-    // fclose(outputfile);
+
 
 }
 
@@ -1587,7 +1587,7 @@ void printTokensOnConsole(linkedList* theListOfTokens){
     }
 }
 
-linkedList* LexInput(FILE* fp, char* outp){
+linkedList* LexInput(FILE* fp){
     // Wrapper function that calls the getAllTokens to get and return all the tokens tokenized by lexer
     // This function will be called by the driver
 

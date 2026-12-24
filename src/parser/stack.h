@@ -24,7 +24,7 @@ typedef struct stack {
     stackNODE top;
 } Stack;
 
-Stack* createNewStack();
+Stack* createNewStack(void);
 void push(Stack* stack, pTreeNode* ptn);
 void pop(Stack* stack);
 pTreeNode* top(Stack* stack);

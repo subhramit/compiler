@@ -34,7 +34,7 @@ bool ffInit=false;
 bool ptInit=false;
 
 //Stack ADT
-Stack* createNewStack() {
+Stack* createNewStack(void) {
     // Creates a new stack (linked list implementation of stack)
     Stack* newStack = (Stack*)malloc(sizeof(Stack));
 
@@ -95,7 +95,7 @@ symbolListNode* createSymbolListNode(grammarSymbol* gs){
     return newNode;
 }
 
-symbolList* createSymbolList(){
+symbolList* createSymbolList(void){
     // creates the linked list for a grammar rule's RHS
 
     symbolList* newList = (symbolList*) malloc(sizeof(symbolList));
@@ -120,7 +120,7 @@ void insertSymbolListNode(symbolList* symList, symbolListNode* symListNode){
     ++(symList->count);
 }
 
-pTreeNode* createPTreeNode(){
+pTreeNode* createPTreeNode(void){
     // Creates a node for the parse tree
 
     pTreeNode* newTreeNode = (pTreeNode*) malloc(sizeof(pTreeNode));
@@ -143,7 +143,7 @@ pTreeNode* createPTreeNode(){
     return newTreeNode;
 }
 
-pTree* createPTree(){
+pTree* createPTree(void){
     // Creates the parse tree structure
 
     pTree* newTree = (pTree*) malloc(sizeof(pTree));
@@ -175,12 +175,13 @@ void insertNodeAsChild(pTreeNode* par, pTreeNode* child){
 }
 
 
-void initializeNonTerminalToString(){
+void initializeNonTerminalToString(void){
     /*
         Initializes the array nonTerminalToString which will be used to fetch the string corresponding to a 
         given non terminal's enum
     */
-    if(ntInit) return; ntInit=true;
+    if(ntInit) return;
+    ntInit=true;
 
     nonTerminalToString[program] = "<program>";
     nonTerminalToString[otherFunctions] = "<otherFunctions>";
@@ -254,7 +255,7 @@ NonTerminal getNonTerminalFromString(char* str){
     return NT_NOT_FOUND;
 }
 
-void readGrammar(){
+void readGrammar(void){
     // Reads the grammar from the input file grammar.txt and stores in an array of structs
 
     if(grmRead) return;
@@ -352,7 +353,7 @@ void readGrammar(){
     fclose(fp);
 }
 
-void printGrammar(){
+void printGrammar(void){
     FILE* fp = fopen("readgrm.txt", "w");
     for(int i=0; i<numOfRules; i++){
         grammarRule* tmpRule = Grammar[i];
@@ -384,7 +385,7 @@ void insertFfRhsNode(ffRhs* lst, ffRhsNode* nd){
 }
 
 
-void printComputedFirstAndFollow(){
+void printComputedFirstAndFollow(void){
     FILE* foutFirst = fopen("computedfrst.txt", "w");
     for(int i=0; i<NT_NOT_FOUND; i++){
         fprintf(foutFirst, "%s:\t", nonTerminalToString[i]);
@@ -474,7 +475,7 @@ void freeUpFfRhs(ffRhs* rl){
     free(rl);
 }
 
-void addRulesToParseTable(){
+void addRulesToParseTable(void){
     //  Adds all rules to the parse table 
 
     for(int gri=0; gri<numOfRules; ++gri){
@@ -500,10 +501,11 @@ void addRulesToParseTable(){
     }
 }
 
-void initializeParseTable(){
+void initializeParseTable(void){
     // Creates the parse table structure and calls the initialization of parse table
 
-    if(ptInit) return; ptInit=true;
+    if(ptInit) return;
+    ptInit=true;
     parseTable = (grammarRule***) malloc(NT_NOT_FOUND*sizeof(grammarRule**));
     if(!parseTable){
         printf("Couldn't allocate memory for parseTable rows\n");
@@ -533,7 +535,7 @@ void printRule(grammarRule* rule, FILE* fp){
     fprintf(fp, "\n");
 }
 
-void printParseTable(){
+void printParseTable(void){
     FILE* fParseOut = fopen("parseTable.txt", "w");
     if(!fParseOut){
         printf("Could not open file for printing parse table\n"); return;
@@ -672,7 +674,7 @@ allocationFailure:
     return NULL;
 }
 
-void computeFirstSets(){
+void computeFirstSets(void){
     //Computes the first sets for the non terminals in the grammar
     bool modified = true;
     for(; modified; ){
@@ -723,7 +725,7 @@ void computeFirstSets(){
     }
 }
 
-void computeFollowSets(){
+void computeFollowSets(void){
     // Computes the follow sets for the non terminals in the grammar
 
     ffRhsNode* thdl = (ffRhsNode*) malloc(sizeof(ffRhsNode));
@@ -774,10 +776,11 @@ void computeFollowSets(){
     }
 }
 
-void initializeAndComputeFirstAndFollow(){
+void initializeAndComputeFirstAndFollow(void){
     // Creates the data structures for the first and follow and calls computeFirstSets() and computeFollowSets()
 
-    if(ffInit) return; ffInit=true;
+    if(ffInit) return;
+    ffInit=true;
     AutoFirst = (ffRhs**) malloc(NT_NOT_FOUND*sizeof(ffRhs*));
     AutoFollow = (ffRhs**) malloc(NT_NOT_FOUND*sizeof(ffRhs*));
     if(!AutoFirst || !AutoFollow){
