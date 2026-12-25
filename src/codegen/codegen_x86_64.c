@@ -1,3 +1,11 @@
+#include "codegen_x86_64.h"
+#include "../ast/ast.h"
+#include <inttypes.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+
 /* Direct GAS Intel backend. Semantic offsets are initialization proofs only;
  * physical layouts below use overlapping union storage plus an active word.
  * Every expression is spilled, so no value survives a call in volatile regs.
@@ -29,21 +37,26 @@ typedef struct {
     Sym *global;
 } Address;
 typedef struct {
-    Ctx *c;
+    Compilation *memory;
+    const Program *program;
+    FILE *out;
     Layout *layouts;
     int used, label;
     int *symbols;
     FILE *scratch;
 } Assembly;
 
-static void out(Ctx *c, const char *format, ...) {
+static void out(Assembly *a, const char *format, ...) {
     va_list ap;
     va_start(ap, format);
-    if (vfprintf(c->out, format, ap) < 0) {
+    if (vfprintf(a->out, format, ap) < 0) {
         va_end(ap);
-        fail(c, 0, "failed to write assembly");
+        compilationFail(a->memory, 0, "failed to write assembly");
     }
     va_end(ap);
+}
+static int primitive(const Ty *t) {
+    return t->kind == TY_INT || t->kind == TY_REAL;
 }
 static int layout(Assembly *a, Ty *t) {
     Layout *l;
@@ -61,13 +74,13 @@ static int layout(Assembly *a, Ty *t) {
                 n = size;
         } else {
             if (n > INT_MAX - size)
-                fail(a->c, t->line, "physical layout too large");
+                compilationFail(a->memory, t->line, "physical layout too large");
             n += size;
         }
     }
     if (t->kind == TY_UNION)
         n += 8;
-    l = alloc(a->c, sizeof(*l));
+    l = compilationAlloc(a->memory, sizeof(*l));
     l->type = t;
     l->size = n;
     l->next = a->layouts;
@@ -92,13 +105,13 @@ static Address fieldAddress(Assembly *a, Address p, Ty *t, Field *f) {
 }
 static char *address(Assembly *a, Address p) {
     if (p.global)
-        return fmt(a->c, "rip + .Lglobal%d + %d", p.global->id, p.off);
-    return fmt(a->c, "rbp %+d", p.off);
+        return compilationFormat(a->memory, "rip + .Lglobal%d + %d", p.global->id, p.off);
+    return compilationFormat(a->memory, "rbp %+d", p.off);
 }
 static Address slot(Assembly *a, int n) {
     Address p;
     if (n < 0 || a->used > INT_MAX - n - 48)
-        fail(a->c, 0, "assembly stack frame too large");
+        compilationFail(a->memory, 0, "assembly stack frame too large");
     a->used += n;
     p.off = -a->used;
     p.global = NULL;
@@ -111,16 +124,16 @@ static Address symbol(Assembly *a, Sym *s) {
     return p;
 }
 static void load(Assembly *a, const char *reg, Address p) {
-    out(a->c, "    mov %s, QWORD PTR [%s]\n", reg, address(a, p));
+    out(a, "    mov %s, QWORD PTR [%s]\n", reg, address(a, p));
 }
 static void store(Assembly *a, Address p, const char *reg) {
-    out(a->c, "    mov QWORD PTR [%s], %s\n", address(a, p), reg);
+    out(a, "    mov QWORD PTR [%s], %s\n", address(a, p), reg);
 }
 static void zero(Assembly *a, Address p, int size) {
     int l = ++a->label;
     if (!size)
         return;
-    out(a->c,
+    out(a,
         "    lea r10, [%s]\n    mov r11, %d\n    xor eax, eax\n.Lzero%d:\n"
         "    mov QWORD PTR [r10], rax\n    add r10, 8\n    dec r11\n    jnz .Lzero%d\n",
         address(a, p), size / 8, l, l);
@@ -130,7 +143,7 @@ static void copy(Assembly *a, Address dest, Address src, int size) {
     int l = ++a->label;
     if (!size)
         return;
-    out(a->c,
+    out(a,
         "    lea r10, [%s]\n    lea r11, [%s]\n    mov ecx, %d\n.Lcopy%d:\n"
         "    mov rax, QWORD PTR [r10]\n    mov QWORD PTR [r11], rax\n"
         "    add r10, 8\n    add r11, 8\n    dec ecx\n    jnz .Lcopy%d\n",
@@ -162,32 +175,35 @@ static const char *const errors[] = {"integer addition overflow",
 /* The condition names the successful path; all error sites retain source lines. */
 static void require(Assembly *a, const char *condition, int err, int line) {
     int l = ++a->label;
-    out(a->c,
+    out(a,
         "    j%s .Lok%d\n    mov " A1 ", %d\n"
         "    lea " A2 ", [rip + .Lerror%d]\n    call cc_error\n    ud2\n.Lok%d:\n",
         condition, l, line, err, l);
 }
 static void finite(Assembly *a, int line) {
-    out(a->c, "    movq rax, xmm0\n    mov r10, 0x7ff0000000000000\n"
-              "    and rax, r10\n    cmp rax, r10\n");
+    out(a, "    movq rax, xmm0\n    mov r10, 0x7ff0000000000000\n"
+           "    and rax, r10\n    cmp rax, r10\n");
     require(a, "ne", ERR_REAL, line);
 }
 /* Produces an integral 1-based tag in rax. */
 static void tagValue(Assembly *a, Address tag, Ty *type, Ty *u, int line) {
+    /* Semantic validation guarantees a sibling tag; enforce that stage contract. */
+    if (!type)
+        compilationFail(a->memory, line, "internal compiler error: union lacks validated tag type");
     load(a, "rax", tag);
     if (type->kind == TY_REAL) {
-        out(a->c, "    movq xmm0, rax\n    cvttsd2si rax, xmm0\n"
-                  "    cvtsi2sd xmm1, rax\n    ucomisd xmm0, xmm1\n");
+        out(a, "    movq xmm0, rax\n    cvttsd2si rax, xmm0\n"
+               "    cvtsi2sd xmm1, rax\n    ucomisd xmm0, xmm1\n");
         require(a, "np", ERR_TAG, line);
         require(a, "e", ERR_TAG, line);
     }
-    out(a->c, "    cmp rax, 1\n");
+    out(a, "    cmp rax, 1\n");
     require(a, "ge", ERR_TAG, line);
-    out(a->c, "    cmp rax, %d\n", u->tail->id);
+    out(a, "    cmp rax, %d\n", u->tail->id);
     require(a, "le", ERR_TAG, line);
 }
 static void active(Assembly *a, Address base, Ty *u, int line) {
-    out(a->c, "    cmp QWORD PTR [%s], rax\n", address(a, plus(base, layout(a, u) - 8)));
+    out(a, "    cmp QWORD PTR [%s], rax\n", address(a, plus(base, layout(a, u) - 8)));
     require(a, "e", ERR_ACTIVE, line);
 }
 static void validate(Assembly *a, Ty *t, Address base, int line) {
@@ -217,14 +233,14 @@ static Address reference(Assembly *a, Expr *e, int writing, Address *tag, Ty **t
         }
         if (t->kind == TY_UNION) {
             tagValue(a, sibling, st, t, e->line);
-            out(a->c, "    cmp rax, %d\n", f->id);
+            out(a, "    cmp rax, %d\n", f->id);
             require(a, "e", ERR_MEMBER, e->line);
             if (writing) {
                 int l = ++a->label;
-                out(a->c, "    cmp QWORD PTR [%s], %d\n    je .Lsame%d\n",
+                out(a, "    cmp QWORD PTR [%s], %d\n    je .Lsame%d\n",
                     address(a, plus(base, layout(a, t) - 8)), f->id, l);
                 zero(a, base, layout(a, f->type));
-                out(a->c, "    mov QWORD PTR [%s], %d\n.Lsame%d:\n",
+                out(a, "    mov QWORD PTR [%s], %d\n.Lsame%d:\n",
                     address(a, plus(base, layout(a, t) - 8)), f->id, l);
             } else
                 active(a, base, t, e->line);
@@ -245,41 +261,41 @@ static void scalar(Assembly *a, Ty *dest, Address d, Address x, Ty *xt, Token op
     if (dest->kind == TY_INT && xt->kind == TY_INT && yt->kind == TY_INT) {
         if (op == DIV) {
             int l = ++a->label;
-            out(a->c, "    test r11, r11\n");
+            out(a, "    test r11, r11\n");
             require(a, "ne", ERR_ZERO, line);
-            out(a->c,
+            out(a,
                 "    mov r10, 0x8000000000000000\n    cmp rax, r10\n"
                 "    jne .Ldivide%d\n    cmp r11, -1\n",
                 l);
             require(a, "ne", ERR_DIV, line);
-            out(a->c, ".Ldivide%d:\n    cqo\n    idiv r11\n", l);
+            out(a, ".Ldivide%d:\n    cqo\n    idiv r11\n", l);
         } else {
-            out(a->c, "    %s rax, r11\n", op == PLUS ? "add" : op == MINUS ? "sub" : "imul");
+            out(a, "    %s rax, r11\n", op == PLUS ? "add" : op == MINUS ? "sub" : "imul");
             require(a, "no", op == PLUS ? ERR_ADD : op == MINUS ? ERR_SUB : ERR_MUL, line);
         }
     } else {
-        out(a->c, xt->kind == TY_INT ? "    cvtsi2sd xmm0, rax\n" : "    movq xmm0, rax\n");
-        out(a->c, yt->kind == TY_INT ? "    cvtsi2sd xmm1, r11\n" : "    movq xmm1, r11\n");
+        out(a, xt->kind == TY_INT ? "    cvtsi2sd xmm0, rax\n" : "    movq xmm0, rax\n");
+        out(a, yt->kind == TY_INT ? "    cvtsi2sd xmm1, r11\n" : "    movq xmm1, r11\n");
         if (op == DIV) {
-            out(a->c, "    xorpd xmm2, xmm2\n    ucomisd xmm1, xmm2\n");
+            out(a, "    xorpd xmm2, xmm2\n    ucomisd xmm1, xmm2\n");
             require(a, "ne", ERR_ZERO, line);
         }
-        out(a->c, "    %s xmm0, xmm1\n",
+        out(a, "    %s xmm0, xmm1\n",
             op == PLUS    ? "addsd"
             : op == MINUS ? "subsd"
             : op == MUL   ? "mulsd"
                           : "divsd");
         finite(a, line);
         if (dest->kind == TY_INT) {
-            out(a->c, "    mov rax, 0xc3e0000000000000\n    movq xmm1, rax\n"
-                      "    ucomisd xmm0, xmm1\n");
+            out(a, "    mov rax, 0xc3e0000000000000\n    movq xmm1, rax\n"
+                   "    ucomisd xmm0, xmm1\n");
             require(a, "ae", ERR_RANGE, line);
-            out(a->c, "    mov rax, 0x43e0000000000000\n    movq xmm1, rax\n"
-                      "    ucomisd xmm0, xmm1\n");
+            out(a, "    mov rax, 0x43e0000000000000\n    movq xmm1, rax\n"
+                   "    ucomisd xmm0, xmm1\n");
             require(a, "b", ERR_RANGE, line);
-            out(a->c, "    cvttsd2si rax, xmm0\n");
+            out(a, "    cvttsd2si rax, xmm0\n");
         } else
-            out(a->c, "    movq rax, xmm0\n");
+            out(a, "    movq rax, xmm0\n");
     }
     store(a, d, "rax");
 }
@@ -298,7 +314,6 @@ static void recordArithmetic(Assembly *a, Ty *t, Address d, Address x, Ty *xt, T
 }
 static Address expressionAsm(Assembly *a, Expr *e) {
     Address d = slot(a, layout(a, e->type)), x, y;
-    Ctx *c = a->c;
     if (e->kind == EX_VAR) {
         Address tag;
         Ty *tt;
@@ -317,25 +332,25 @@ static Address expressionAsm(Assembly *a, Expr *e) {
             double r = strtod(e->text, NULL);
             memcpy(&bits, &r, 8);
         }
-        out(c, "    mov rax, 0x%016" PRIx64 "\n", bits);
+        out(a, "    mov rax, 0x%016" PRIx64 "\n", bits);
         store(a, d, "rax");
     } else if (e->kind == EX_NOT) {
         x = expressionAsm(a, e->left);
         load(a, "rax", x);
-        out(c, "    test rax, rax\n    sete al\n    movzx eax, al\n");
+        out(a, "    test rax, rax\n    sete al\n    movzx eax, al\n");
         store(a, d, "rax");
     } else if (e->op == AND || e->op == OR) {
         int l = ++a->label;
         x = expressionAsm(a, e->left);
         load(a, "rax", x);
-        out(c, "    test rax, rax\n    setne al\n    movzx eax, al\n");
+        out(a, "    test rax, rax\n    setne al\n    movzx eax, al\n");
         store(a, d, "rax");
-        out(c, "    test eax, eax\n    j%s .Lshort%d\n", e->op == AND ? "z" : "nz", l);
+        out(a, "    test eax, eax\n    j%s .Lshort%d\n", e->op == AND ? "z" : "nz", l);
         y = expressionAsm(a, e->right);
         load(a, "rax", y);
-        out(c, "    test rax, rax\n    setne al\n    movzx eax, al\n");
+        out(a, "    test rax, rax\n    setne al\n    movzx eax, al\n");
         store(a, d, "rax");
-        out(c, ".Lshort%d:\n", l);
+        out(a, ".Lshort%d:\n", l);
     } else {
         x = expressionAsm(a, e->left);
         y = expressionAsm(a, e->right);
@@ -346,16 +361,16 @@ static Address expressionAsm(Assembly *a, Expr *e) {
             load(a, "rax", x);
             load(a, "r11", y);
             if (real)
-                out(c, "    movq xmm0, rax\n    movq xmm1, r11\n    ucomisd xmm0, xmm1\n");
+                out(a, "    movq xmm0, rax\n    movq xmm1, r11\n    ucomisd xmm0, xmm1\n");
             else
-                out(c, "    cmp rax, r11\n");
+                out(a, "    cmp rax, r11\n");
             condition = e->op == LT   ? (real ? "b" : "l")
                         : e->op == LE ? (real ? "be" : "le")
                         : e->op == GT ? (real ? "a" : "g")
                         : e->op == GE ? (real ? "ae" : "ge")
                         : e->op == EQ ? "e"
                                       : "ne";
-            out(c, "    set%s al\n    movzx eax, al\n", condition);
+            out(a, "    set%s al\n    movzx eax, al\n", condition);
             store(a, d, "rax");
         } else
             recordArithmetic(a, e->type, d, x, e->left->type, e->op, y, e->right->type, e->line);
@@ -364,15 +379,14 @@ static Address expressionAsm(Assembly *a, Expr *e) {
 }
 static void ioAsm(Assembly *a, Ty *t, Address base, int reading, int line, Address tag, Ty *tt) {
     Field *f;
-    Ctx *c = a->c;
     if (primitive(t)) {
         if (reading) {
-            out(c, "    mov " A1 ", %d\n    call cc_read_%s\n", line,
+            out(a, "    mov " A1 ", %d\n    call cc_read_%s\n", line,
                 t->kind == TY_INT ? "int" : "real");
             store(a, base, "rax");
         } else {
             load(a, A1, base);
-            out(c, "    mov " A2 ", %d\n    call cc_write_%s\n", line,
+            out(a, "    mov " A2 ", %d\n    call cc_write_%s\n", line,
                 t->kind == TY_INT ? "int" : "real");
         }
     } else if (t->kind == TY_UNION) {
@@ -389,11 +403,11 @@ static void ioAsm(Assembly *a, Ty *t, Address base, int reading, int line, Addre
         for (f = t->fields; f; f = f->next) {
             int next = ++a->label;
             load(a, "rax", choice);
-            out(c, "    cmp rax, %d\n    jne .Lnext%d\n", f->id, next);
+            out(a, "    cmp rax, %d\n    jne .Lnext%d\n", f->id, next);
             ioAsm(a, f->type, base, reading, line, base, NULL);
-            out(c, "    jmp .Lioend%d\n.Lnext%d:\n", end, next);
+            out(a, "    jmp .Lioend%d\n.Lnext%d:\n", end, next);
         }
-        out(c, ".Lioend%d:\n", end);
+        out(a, ".Lioend%d:\n", end);
     } else {
         if (t->variant)
             ioAsm(a, t->tag->type, fieldAddress(a, base, t, t->tag), reading, line, base, NULL);
@@ -420,13 +434,12 @@ static int vectorSize(Assembly *a, Sym *s) {
     for (; s; s = s->paramNext) {
         int size = layout(a, s->type);
         if (n > INT_MAX - size)
-            fail(a->c, s->line, "argument vector too large");
+            compilationFail(a->memory, s->line, "argument vector too large");
         n += size;
     }
     return n;
 }
 static void statementsAsm(Assembly *a, Stmt *s) {
-    Ctx *c = a->c;
     for (; s; s = s->next) {
         Address x, y, tag;
         Ty *tt;
@@ -455,7 +468,7 @@ static void statementsAsm(Assembly *a, Stmt *s) {
                 copy(a, plus(ins, off), x, layout(a, arg->expr->type));
                 off += layout(a, arg->expr->type);
             }
-            out(c, "    lea " A1 ", [%s]\n    lea " A2 ", [%s]\n    call .Lfn%d\n", address(a, ins),
+            out(a, "    lea " A1 ", [%s]\n    lea " A2 ", [%s]\n    call .Lfn%d\n", address(a, ins),
                 address(a, outs), s->called->id);
             off = 0;
             for (arg = s->outputs; arg; arg = arg->next) {
@@ -466,45 +479,41 @@ static void statementsAsm(Assembly *a, Stmt *s) {
             int other = ++a->label, end = ++a->label;
             x = expressionAsm(a, s->left);
             load(a, "rax", x);
-            out(c, "    test rax, rax\n    jz .Lbranch%d\n", other);
+            out(a, "    test rax, rax\n    jz .Lbranch%d\n", other);
             statementsAsm(a, s->body);
-            out(c, "    jmp .Lbranch%d\n.Lbranch%d:\n", end, other);
+            out(a, "    jmp .Lbranch%d\n.Lbranch%d:\n", end, other);
             statementsAsm(a, s->other);
-            out(c, ".Lbranch%d:\n", end);
+            out(a, ".Lbranch%d:\n", end);
         } else {
             int start = ++a->label, end = ++a->label;
-            out(c, ".Lloop%d:\n", start);
+            out(a, ".Lloop%d:\n", start);
             x = expressionAsm(a, s->left);
             load(a, "rax", x);
-            out(c, "    test rax, rax\n    jz .Lloop%d\n", end);
+            out(a, "    test rax, rax\n    jz .Lloop%d\n", end);
             statementsAsm(a, s->body);
-            out(c, "    jmp .Lloop%d\n.Lloop%d:\n", start, end);
+            out(a, "    jmp .Lloop%d\n.Lloop%d:\n", start, end);
         }
     }
 }
 static void functionAsm(Assembly *a, Fn *f) {
-    Ctx *c = a->c;
-    FILE *dest = c->out;
+    FILE *dest = a->out;
     Sym *s;
     Arg *arg;
     int off, frame, ch, i, n = 0;
     Address *returns;
     Address inptr = {-8, NULL}, outptr = {-16, NULL};
     a->used = 16;
-    c->current = f;
     for (s = f->symbols; s; s = s->next)
         a->symbols[s->id] = slot(a, layout(a, s->type)).off;
-    a->scratch = tmpfile();
-    if (!a->scratch)
-        fail(c, 0, "cannot create assembly staging stream");
-    c->out = a->scratch;
+    a->scratch = compilationScratch(a->memory);
+    a->out = a->scratch;
     /* Inputs are copied into local values before any user statement. */
     off = 0;
     for (s = f->inputs; s; s = s->paramNext) {
         Address temp = slot(a, layout(a, s->type));
         int l = ++a->label;
         load(a, "r10", inptr);
-        out(c,
+        out(a,
             "    add r10, %d\n    lea r11, [%s]\n    mov ecx, %d\n.Linput%d:\n"
             "    mov rax, QWORD PTR [r10]\n    mov QWORD PTR [r11], rax\n"
             "    add r10, 8\n    add r11, 8\n    dec ecx\n    jnz .Linput%d\n",
@@ -515,14 +524,14 @@ static void functionAsm(Assembly *a, Fn *f) {
     statementsAsm(a, f->body);
     for (arg = f->returns; arg; arg = arg->next)
         ++n;
-    returns = alloc(c, (size_t)n * sizeof(*returns));
+    returns = compilationAlloc(a->memory, (size_t)n * sizeof(*returns));
     for (arg = f->returns, i = 0; arg; arg = arg->next)
         returns[i++] = expressionAsm(a, arg->expr);
     off = 0;
     for (s = f->outputs, i = 0; s; s = s->paramNext, ++i) {
         int l = ++a->label;
         load(a, "r11", outptr);
-        out(c,
+        out(a,
             "    add r11, %d\n    lea r10, [%s]\n    mov ecx, %d\n.Loutput%d:\n"
             "    mov rax, QWORD PTR [r10]\n    mov QWORD PTR [r11], rax\n"
             "    add r10, 8\n    add r11, 8\n    dec ecx\n    jnz .Loutput%d\n",
@@ -530,41 +539,41 @@ static void functionAsm(Assembly *a, Fn *f) {
         off += layout(a, s->type);
     }
     if (f->main)
-        out(c, "    call cc_finish\n    xor eax, eax\n");
+        out(a, "    call cc_finish\n    xor eax, eax\n");
     frame = (a->used + SHADOW + 15) & ~15;
-    out(c, "    add rsp, %d\n    pop rbp\n    ret\n", frame);
-    c->out = dest;
+    out(a, "    add rsp, %d\n    pop rbp\n    ret\n", frame);
+    a->out = dest;
     if (f->main)
-        out(c, "\n.globl main\n");
+        out(a, "\n.globl main\n");
 #ifdef _WIN32
-    out(c, ".seh_proc %s\n", f->main ? "main" : fmt(c, ".Lfn%d", f->id));
+    out(a, ".seh_proc %s\n", f->main ? "main" : compilationFormat(a->memory, ".Lfn%d", f->id));
 #endif
     if (f->main)
-        out(c, "main:\n");
+        out(a, "main:\n");
     else
-        out(c, ".Lfn%d:\n", f->id);
-    out(c, "    push rbp\n");
+        out(a, ".Lfn%d:\n", f->id);
+    out(a, "    push rbp\n");
 #ifdef _WIN32
-    out(c, "    .seh_pushreg rbp\n");
+    out(a, "    .seh_pushreg rbp\n");
 #endif
     /* RBP addresses slots but is not the unwind frame register: it is set
      * before allocation, so describing it as final RSP + 0 would be wrong. */
-    out(c, "    mov rbp, rsp\n");
+    out(a, "    mov rbp, rsp\n");
     /* Probe without changing RSP so faults anywhere in this fixed-size
      * prologue unwind using only the saved RBP. The loop keeps even very
      * large frames within Win64's 255-byte prologue limit. */
     if (frame >= 4096) {
         int l = ++a->label;
-        out(c,
+        out(a,
             "    mov r10, rsp\n    mov r11, %d\n.Lprobe%d:\n    sub r10, 4096\n"
             "    mov BYTE PTR [r10], 0\n    dec r11\n    jnz .Lprobe%d\n",
             frame / 4096, l, l);
         if (frame % 4096)
-            out(c, "    sub r10, %d\n    mov BYTE PTR [r10], 0\n", frame % 4096);
+            out(a, "    sub r10, %d\n    mov BYTE PTR [r10], 0\n", frame % 4096);
     }
-    out(c, "    sub rsp, %d\n", frame);
+    out(a, "    sub rsp, %d\n", frame);
 #ifdef _WIN32
-    out(c, "    .seh_stackalloc %d\n    .seh_endprologue\n", frame);
+    out(a, "    .seh_stackalloc %d\n    .seh_endprologue\n", frame);
 #endif
     {
         Address bottom = {-a->used, NULL};
@@ -575,106 +584,52 @@ static void functionAsm(Assembly *a, Fn *f) {
         store(a, outptr, A2);
     }
     if (fflush(a->scratch) || fseek(a->scratch, 0, SEEK_SET))
-        fail(c, 0, "assembly staging stream failure");
+        compilationFail(a->memory, 0, "assembly staging stream failure");
     while ((ch = fgetc(a->scratch)) != EOF)
         if (fputc(ch, dest) == EOF)
-            fail(c, 0, "failed to write assembly");
+            compilationFail(a->memory, 0, "failed to write assembly");
     if (ferror(a->scratch))
-        fail(c, 0, "assembly staging read failure");
+        compilationFail(a->memory, 0, "assembly staging read failure");
 #ifdef _WIN32
-    out(c, ".seh_endproc\n");
+    out(a, ".seh_endproc\n");
 #endif
-    fclose(a->scratch);
+    compilationCloseScratch(a->memory, a->scratch);
     a->scratch = NULL;
-    c->current = NULL;
 }
 static void programAsm(Assembly *a) {
-    Ctx *c = a->c;
     Sym *s;
     Fn *f;
     int i;
-    a->symbols = alloc(c, ((size_t)c->nextSym + 1) * sizeof(*a->symbols));
-    out(c, ".intel_syntax noprefix\n.bss\n");
-    for (s = c->globals; s; s = s->next)
-        out(c, ".balign 8\n.Lglobal%d:\n    .zero %d\n", s->id, layout(a, s->type));
+    a->symbols =
+        compilationAlloc(a->memory, ((size_t)a->program->symbolCount + 1) * sizeof(*a->symbols));
+    out(a, ".intel_syntax noprefix\n.bss\n");
+    for (s = a->program->globals; s; s = s->next)
+        out(a, ".balign 8\n.Lglobal%d:\n    .zero %d\n", s->id, layout(a, s->type));
 #ifdef _WIN32
-    out(c, ".section .rdata,\"dr\"\n");
+    out(a, ".section .rdata,\"dr\"\n");
 #else
-    out(c, ".section .rodata\n");
+    out(a, ".section .rodata\n");
 #endif
     for (i = 0; i < ERR_COUNT; ++i)
-        out(c, ".Lerror%d:\n    .asciz \"%s\"\n", i, errors[i]);
-    out(c, ".text\n");
-    for (f = c->functions; f; f = f->next)
+        out(a, ".Lerror%d:\n    .asciz \"%s\"\n", i, errors[i]);
+    out(a, ".text\n");
+    for (f = a->program->functions; f; f = f->next)
         functionAsm(a, f);
 #ifndef _WIN32
-    out(c, ".section .note.GNU-stack,\"\",@progbits\n");
+    out(a, ".section .note.GNU-stack,\"\",@progbits\n");
 #endif
 }
 
-static int compileProgram(pTree *tree, FILE *output, int emitting) {
-    Ctx *c = calloc(1, sizeof(*c));
-    Assembly *a = calloc(1, sizeof(*a));
-    volatile int result = 1;
-    Block *b;
-    Ty *t;
-    if (!c || !a) {
-        free(c);
-        free(a);
-        fputs("compiler: out of memory\n", stderr);
-        return 1;
-    }
-    a->c = c;
-    if (setjmp(c->abort))
-        goto done;
-    if (!tree || !tree->root || (emitting && !output))
-        fail(c, 0, "compiler requires a parse tree and, for emission, an output stream");
-    c->integer.name = "int";
-    c->integer.kind = TY_INT;
-    c->integer.slots = 1;
-    c->integer.state = 2;
-    c->integer.canonical = &c->integer;
-    c->real.name = "real";
-    c->real.kind = TY_REAL;
-    c->real.slots = 1;
-    c->real.state = 2;
-    c->real.canonical = &c->real;
-    flatten(c, tree->root);
-    c->at = c->tokens;
-    while (peek(c) == FUNID)
-        parseFunction(c, 0);
-    parseFunction(c, 1);
-    if (c->at)
-        fail(c, c->at->line, "tokens after main function");
-    for (t = c->types; t; t = t->next)
-        resolve(c, t);
-    checkSymbols(c);
-    checkFunctions(c);
-    if (emitting) {
-        c->out = output;
-        programAsm(a);
-        if (fflush(output) == EOF || ferror(output))
-            fail(c, 0, "failed to write assembly");
-    }
-    result = 0;
-done:
-    if (a->scratch)
-        fclose(a->scratch);
-    while ((b = c->blocks) != NULL) {
-        c->blocks = b->next;
-        free(b->ptr);
-        free(b);
-    }
-    free(a);
-    free(c);
-    return result;
+void emitX86_64Program(Compilation *memory, const ValidatedProgram *program, FILE *output) {
+    Assembly assembly = {0};
+    assembly.memory = memory;
+    assembly.program = validatedProgramData(program);
+    assembly.out = output;
+    programAsm(&assembly);
+    if (fflush(output) == EOF || ferror(output))
+        compilationFail(memory, 0, "failed to write assembly");
 }
-int emitAssemblyProgram(pTree *tree, FILE *output) {
-    return compileProgram(tree, output, 1);
-}
-int checkProgram(pTree *tree) {
-    return compileProgram(tree, NULL, 0);
-}
+
 #undef A1
 #undef A2
 #undef SHADOW

@@ -11,7 +11,8 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include "src/parser/parser.h"
-#include "src/compiler/compiler.h"
+#include "src/lexer/lexer.h"
+#include "src/core/compiler.h"
 #include "src/platform/platform.h"
 #ifdef _WIN32
 #include <io.h>
@@ -33,8 +34,6 @@
 #ifndef DEFAULT_RUNTIME
 #define DEFAULT_RUNTIME "build/runtime.o"
 #endif
-
-bool shouldPrint = true;
 
 static void usage(FILE *out) {
     fputs("Usage:\n"
@@ -60,12 +59,12 @@ static int legacy(const char *input, const char *output) {
              " 2: Print tokens\n 3: Parse and print the parse tree\n 4: Time frontend analysis");
         if (scanf("%d", &choice) != 1)
             return 0;
-        shouldPrint = true;
+
         switch (choice) {
         case 0:
             return 0;
         case 1:
-            removeComments((char *)input);
+            removeComments(input);
             break;
         case 2: {
             FILE *fp = fopen(input, "rb");
@@ -73,28 +72,23 @@ static int legacy(const char *input, const char *output) {
                 perror(input);
                 return 1;
             }
-            linkedList *tokens = LexInput(fp);
+            linkedList *tokens = getAllTokens(fp);
             if (tokens)
                 printTokensOnConsole(tokens);
             fclose(fp);
-            if (tokens) {
-                tokenInfo *node = tokens->head;
-                while (node) {
-                    tokenInfo *next = node->next;
-                    free(node);
-                    node = next;
-                }
-                free(tokens);
-            }
+            freeTokenList(tokens);
             break;
         }
         case 3:
-            parseInputSourceCode((char *)input, (char *)output);
+            parseInputSourceCode(input, output);
             break;
         case 4: {
             clock_t start = clock();
-            shouldPrint = false;
-            parseInputSourceCode((char *)input, (char *)output);
+            int parseErrors = 0;
+            pTree *timed = parseSourceFile(input, &parseErrors);
+            if (timed)
+                printParseTree(timed, output);
+            freeParseTree(timed);
             printf("Frontend CPU time: %.6f seconds\n", (double)(clock() - start) / CLOCKS_PER_SEC);
             break;
         }
@@ -227,7 +221,6 @@ int main(int argc, char **argv) {
         fputs("compiler: source and output must be different files\n", stderr);
         return 1;
     }
-    shouldPrint = false;
     tree = parseSourceFile(source, &errors);
     if (!tree)
         return 1;

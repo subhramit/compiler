@@ -19,10 +19,10 @@ Compiler design and implementation project in C for a custom high-level language
 ## 1. Modules 
 The compiler comprises a preprocessor, lexical analyzer and predictive parser (syntax checker) with error recovery, plus semantic analysis and an x86-64 assembly backend. <br>
 
-- <ins>**Preprocessor**</ins> - Removes comments from the source file (lines beginning with ```%```) and produces a clean source file. <br>
+- <ins>**Comment utility**</ins> - Prints source with `%` comments removed. The lexer also handles comments during tokenization. <br>
 - <ins>**Lexer**</ins> - Converts the input source code into a stream of valid tokens (lexemes) acceptable as per the language specifications, and identifies lexical errors wherever applicable. Refer to the DFA to see how the tokens are accepted. Also refer to `tokens.txt` inside the `src/lexer/` directory (or the Language specifications document inside the `docs/` directory) to see the list of valid tokens. <br>
 - <ins>**Parser**</ins> - Parses the stream of tokens as per the grammar rules of the language using table-driven top-down predictive parsing and generates a parse tree, and identifies syntax errors wherever applicable. Refer to [`src/parser/grammar.txt`](https://github.com/subhramit/compiler/blob/main/src/parser/grammar.txt) (or the Modified LL(1) Grammar document inside the `docs/` directory) to see the grammar rules.
-- **Backend** - `src/compiler/compiler.c` performs semantic checks and includes the private `src/compiler/assembly.inc` implementation for instruction emission. `src/compiler/compiler.h` exposes `emitAssemblyProgram` (GAS Intel-syntax assembly output) and `checkProgram` (semantic checks without code generation). Diagnostics go to stderr; no assembly is written before semantic validation succeeds.
+- **Compiler stages** - `src/core/compiler.c` coordinates AST construction in `src/ast/`, validation in `src/semantic/`, and x86-64 emission in `src/codegen/`. `src/core/compiler.h` exposes `emitAssemblyProgram` and `checkProgram`. Semantic validation produces a typed handle consumed by the emitter; diagnostics go to stderr.
 - **Runtime** - `src/runtime/runtime.S` is handwritten x86-64 assembly, assembled ahead of time into `build/runtime.o`. Its wrappers use the normal CRT/libc for `printf`, `strtod`, `strtoll`, error reporting and stdio; generated programs link against this object and the CRT/libc.
 
 <a name="architecture"></a>
@@ -31,7 +31,11 @@ This uses a standard [Pipe and Filter](https://www.geeksforgeeks.org/system-desi
 
 ![Screenshot](docs/architecture.png)
 
-The native compilation path is source → lexer/parser → semantic analysis → x86-64 GAS Intel-syntax assembly → assembler + prebuilt runtime object + CRT/libc linker → executable. GCC, Clang or Zig assembles the generated instructions and links the executable.
+The native compilation path is source → lexer → parse tree → AST → semantic analysis → x86-64 GAS Intel-syntax assembly → assembler + prebuilt runtime object + CRT/libc linker → executable. GCC, Clang or Zig assembles the generated instructions and links the executable.
+
+All directories under `src/` are modules of the compiler. `lexer/` and `parser/` implement lexical and syntax analysis, `ast/` constructs the AST, `semantic/` validates it, and `codegen/` emits assembly. `core/` owns pipeline orchestration, allocation, and diagnostics. Lexer-internal interfaces isolate buffering, keyword lookup, and interning; the small typed parsing stack stays private to `parser.c`.
+
+Each token list owns its interned lexemes. A successful parse transfers that list to the parse tree, and `freeParseTree()` releases both. Grammar tables are owned by each parse operation. AST and semantic data use a per-compilation arena, while the builder, semantic checker, and emitter keep their working state private to their own modules.
 
 Supported native targets are **x86-64 Windows (Win64 ABI, COFF)** and **x86-64 Linux (SysV ABI, ELF)**. This is a native-host backend, not an arbitrary POSIX or cross-compilation backend: macOS/Mach-O and other architectures are unsupported.
 <a name="language"></a>
@@ -289,36 +293,111 @@ The language supports two kinds of expressions: <br>
 <ins>**Boolean**</ins>: Conditional expressions control the flow of execution through the while loop. The logical AND and OR operators are `&&&` and `@@@` respectively. An example conditional expression is `(d3<=c5cd) &&& (b4>d2cd234)`. We do not use arithmetic expressions as arguments of boolean expressions, nor do we have record variables used in the boolean expressions.
 <a name="structure"></a>
 ## 4. File organization
-Key source files and build outputs (generated files appear after building):
+Source tree, with generated builds, caches, and legacy executables omitted:
+
+```sh
+LC_ALL=C tree -a --dirsfirst --noreport --charset=UTF-8 \
+  -I '.git|build|__pycache__|*.pyc|.zig-cache|zig-out|stage1exe|stage1exe.exe'
+```
 
 ```text
 .
+├── .github
+│   └── workflows
+│       └── c-cpp.yml
+├── docs
+│   ├── DFA.jpg
+│   ├── FnF_submission.pdf
+│   ├── Language specifications.pdf
+│   ├── Modified LL(1) Grammar.pdf
+│   ├── architecture.png
+│   └── coding_details.pdf
+├── scripts
+│   ├── format.py
+│   └── tidy.py
+├── src
+│   ├── ast
+│   │   ├── ast.h
+│   │   ├── ast_builder.c
+│   │   └── ast_builder.h
+│   ├── codegen
+│   │   ├── codegen_x86_64.c
+│   │   └── codegen_x86_64.h
+│   ├── core
+│   │   ├── compilation.c
+│   │   ├── compilation.h
+│   │   ├── compiler.c
+│   │   └── compiler.h
+│   ├── lexer
+│   │   ├── buffer.c
+│   │   ├── buffer.h
+│   │   ├── keywords.c
+│   │   ├── keywords.h
+│   │   ├── lexeme_table.c
+│   │   ├── lexeme_table.h
+│   │   ├── lexer.c
+│   │   ├── lexer.h
+│   │   ├── lexer_tools.c
+│   │   ├── token.c
+│   │   ├── token.h
+│   │   ├── token_internal.h
+│   │   └── tokens.txt
+│   ├── parser
+│   │   ├── FIRST.txt
+│   │   ├── FOLLOW.txt
+│   │   ├── grammar.c
+│   │   ├── grammar.h
+│   │   ├── grammar.txt
+│   │   ├── grammar_symbols.c
+│   │   ├── grammar_symbols.h
+│   │   ├── parse_tree.c
+│   │   ├── parse_tree.h
+│   │   ├── parse_tree_internal.h
+│   │   ├── parser.c
+│   │   ├── parser.h
+│   │   └── test_frontend.py
+│   ├── platform
+│   │   ├── platform.c
+│   │   └── platform.h
+│   ├── runtime
+│   │   └── runtime.S
+│   └── semantic
+│       ├── semantic.c
+│       ├── semantic.h
+│       └── validated_program.h
+├── tests
+│   ├── programs
+│   │   └── demo.txt
+│   ├── commentremoval_t2.txt
+│   ├── lexemesandtokens_t1.txt
+│   ├── lexemesandtokens_t2.txt
+│   ├── listoferrors_t6.txt
+│   ├── output.txt
+│   ├── t1.txt
+│   ├── t2.txt
+│   ├── t3.txt
+│   ├── t4.txt
+│   ├── t5.txt
+│   ├── t6.txt
+│   ├── test.txt
+│   ├── test_build.py
+│   ├── test_compiler.py
+│   ├── test_grammar_sets.py
+│   └── test_tidy.py
+├── .clang-format
+├── .clang-tidy
+├── .gitignore
+├── LICENSE
 ├── README.md
-├── build.cmd                  # Optional Windows build without Python
-├── build.py                   # Optional Python build helper
-├── makefile                   # Compiler, runtime and legacy stage1exe build
-├── driver.c                   # Native CLI and legacy frontend menu
-├── build/
-│   ├── compiler[.exe]          # Compiler executable
-│   ├── runtime.o              # Prebuilt handwritten runtime object
-│   └── toolchain/             # Optional project-local toolchain
-├── docs/                      # Historical language/architecture documents
-├── src/
-│   ├── compiler/
-│   │   ├── compiler.c         # Semantic analysis; includes assembly.inc
-│   │   ├── compiler.h         # emitAssemblyProgram and checkProgram APIs
-│   │   └── assembly.inc       # Private x86-64 instruction emitter
-│   ├── runtime/
-│   │   └── runtime.S          # Handwritten GAS Intel-syntax runtime
-│   ├── platform/              # Safe process execution and file publication
-│   ├── lexer/                 # Lexer implementation and token definitions
-│   └── parser/                # Predictive parser, grammar and frontend tests
-├── stage1exe[.exe]             # Legacy executable produced by make
-└── tests/
-    ├── programs/              # Example language programs
-    ├── test_compiler.py       # Compiler integration tests
-    └── ...                    # Historical frontend fixtures
+├── build.cmd
+├── build.py
+├── driver.c
+├── makefile
+├── requirements-format.txt
+└── requirements-tidy.txt
 ```
+
+Default build products, including `compiler[.exe]`, `runtime.o`, and the optional `compile_commands.json`, go under `build/`. `make` also creates the legacy `stage1exe` executable. The parser reads `grammar.txt`; `FIRST.txt` and `FOLLOW.txt` are retained as verified reference tables.
 ## 5. Dependencies <a name="dependencies"></a>
 The original frontend was developed using **GCC 11.4.0** on **Ubuntu 22.04.3**. Building the compiler requires a C11 compiler; assembling the handwritten runtime and linking native programs requires an x86-64 GCC/Clang-compatible toolchain, including Zig's `cc` driver, with the normal target CRT/libc. Native output is supported only on x86-64 Windows and Linux, not macOS or arbitrary POSIX systems.
 
@@ -397,11 +476,15 @@ On Linux, omit `.exe`; another compatible toolchain executable path may also be 
 python tests/test_compiler.py --compiler build/compiler --cc path/to/toolchain
 ```
 
-Use `build/compiler.exe` on Windows. The integration suite contains 111 cases; the POSIX-only executable toolchain shim test is skipped on Windows. The separate frontend suite contains 54 cases. The assembly-backend suite has been verified with Zig on Windows and GCC on Linux/WSL; Linux runs also verify that native compilation accepts assembly inputs only.
+Use `build/compiler.exe` on Windows. The integration suite contains 115 cases; the POSIX-only executable toolchain shim test is skipped on Windows. The frontend suite contains 55 harness runs and compiles each module header on its own, including it twice to check self-contained includes and include guards. The assembly-backend suite has been verified with Zig on Windows and GCC on Linux/WSL; Linux runs also verify that native compilation accepts assembly inputs only.
+
+On Windows, CI uses job-local Zig caches shared by the compiler build, an assembler/linker warm-up step, and the test suite. Tests respect explicitly configured cache directories and otherwise use private per-suite caches; individual compilation deadlines remain 120 seconds.
+
+An optional local check of the grammar reference sets is available with `python -m unittest discover -s tests -p test_grammar_sets.py`. They are properties of `src/parser/grammar.txt`: the parser computes them from the grammar, while `FIRST.txt` and `FOLLOW.txt` are checked reference artifacts.
 
 ### C formatting
 
-The C sources, headers, and `src/compiler/assembly.inc` follow `.clang-format`. Use the pinned formatter version shared with CI:
+The C sources and headers follow `.clang-format`. Use the pinned formatter version shared with CI:
 
 ```sh
 python -m pip install -r requirements-format.txt
@@ -409,7 +492,7 @@ python scripts/format.py --check
 python scripts/format.py --fix
 ```
 
-The check reports formatting differences; `--fix` applies them to tracked C files. CI runs the check as a separate job. The LLVM-based style uses:
+The check reports formatting differences; `--fix` applies them to `driver.c` and C files under `src/`, including newly added modules. CI runs the check as a separate job. The LLVM-based style uses:
 
 - Four-space indentation and continuation indentation, with spaces instead of tabs.
 - A space before control-statement parentheses: `if (...)`, `for (...)`, `while (...)`, and `switch (...)`.
@@ -421,22 +504,20 @@ Formatting preserves include order and existing control-flow structure.
 
 ### C static analysis
 
-Clang-tidy **18.1.8**, matching the pinned clang-format release, checks all tracked C translation units and their project headers, including `assembly.inc`. The curated `.clang-tidy` checks cover null and uninitialized accesses, allocation ownership and sizes, C string operations, and suspicious memory expressions. Enabled diagnostics are treated as errors.
+Clang-tidy **18.1.8**, matching the pinned clang-format release, checks `driver.c`, all C translation units under `src/`, and their project headers. The curated `.clang-tidy` checks cover null and uninitialized accesses, allocation ownership and sizes, C string operations, and suspicious memory expressions. Enabled diagnostics are treated as errors.
 
-On Ubuntu, capture the actual compiler commands from a clean build with Bear, then run the analysis:
+On Ubuntu, use Clang 18 to build the compiler and generate its native compilation database, matching the pinned analyzer and its builtin headers:
 
 ```sh
-sudo apt-get install clang-18 bear make
+sudo apt-get install clang-18
 python -m pip install -r requirements-tidy.txt
-make clean
-mkdir -p build
-bear --output build/compile_commands.json -- make CC=clang-18 -j2
+python build.py --cc clang-18 --compile-commands
 python scripts/tidy.py
 ```
 
-The compilation database supplies the real C standard, preprocessor definitions, include paths, and target-platform macros. Recapture it after changing the build configuration. `--build-dir` selects another database directory, and `--clang-tidy` selects the analyzer executable; the runner verifies the pinned version and requires database coverage for every tracked C source.
+Clang writes a native `-MJ` record for each compiled C source. The build helper validates the complete record set and publishes `build/compile_commands.json` after successful linking. These records supply the real C standard, preprocessor definitions, include paths, and target-platform macros. Regenerate the database after changing the build configuration. `--build-dir` selects another database directory, and `--clang-tidy` selects the analyzer executable; the runner verifies the pinned version and requires database coverage for every project C source, including newly added modules.
 
-CI captures this database and runs static analysis as a separate Linux job. Runner tests can also be run with `python -m unittest discover -s tests -p test_tidy.py`.
+CI generates this database and runs static analysis as a separate Linux job. Compiler-native `-MJ` records fit this Clang-only job and preserve the compilation arguments directly. Tooling tests are available through `python -m unittest discover -s tests -p test_build.py` and `python -m unittest discover -s tests -p test_tidy.py`.
 
 ### Legacy frontend menu
 

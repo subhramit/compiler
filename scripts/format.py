@@ -1,4 +1,4 @@
-"""Check or format tracked C sources, headers, and the C backend include."""
+"""Check or format project C sources and headers."""
 
 import argparse
 from pathlib import Path
@@ -16,16 +16,15 @@ def main():
     parser.add_argument("--clang-format", default="clang-format", help="clang-format executable path")
     args = parser.parse_args()
     try:
-        files = subprocess.check_output(
-            ["git", "ls-files", "-z", "--", "*.c", "*.h", "*.inc"], cwd=ROOT, timeout=10
-        ).decode("utf-8").split("\0")
-        files = [name for name in files if name]
+        files = ([ROOT / "driver.c"] if (ROOT / "driver.c").is_file() else [])
+        files += sorted(path for path in (ROOT / "src").rglob("*")
+                        if path.is_file() and path.suffix in (".c", ".h"))
         if not files:
-            print("No tracked C files to format.")
+            print("No project C files to format.")
             return 0
         command = [args.clang_format, "--style=file"]
         command += ["--dry-run", "--Werror"] if args.check else ["-i"]
-        subprocess.run(command + files, cwd=ROOT, check=True, timeout=60)
+        subprocess.run(command + [str(path) for path in files], cwd=ROOT, check=True, timeout=60)
         print(f"{'Checked' if args.check else 'Formatted'} {len(files)} C files.")
         return 0
     except (OSError, UnicodeError, subprocess.SubprocessError) as error:

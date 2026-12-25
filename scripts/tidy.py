@@ -1,4 +1,4 @@
-"""Analyze tracked C translation units using a captured compilation database."""
+"""Analyze project C translation units using a captured compilation database."""
 
 import argparse
 import json
@@ -33,15 +33,14 @@ def load_sources(database, root):
         if not directory.is_absolute():
             directory = root / directory
         compiled.add((directory / entry["file"]).resolve())
-    names = subprocess.check_output(
-        ["git", "ls-files", "-z", "--", "*.c"], cwd=root, timeout=10
-    ).decode("utf-8").split("\0")
-    sources = [(root / name).resolve() for name in names if name]
+    sources = ([root / "driver.c"] if (root / "driver.c").is_file() else [])
+    sources += sorted(path for path in (root / "src").rglob("*.c") if path.is_file())
+    sources = [source.resolve() for source in sources]
     if not sources:
-        raise ValueError("no tracked C translation units found")
+        raise ValueError("no project C translation units found")
     missing = [str(source.relative_to(root)) for source in sources if source not in compiled]
     if missing:
-        raise ValueError("compilation database is missing tracked C files: " + ", ".join(missing))
+        raise ValueError("compilation database is missing project C files: " + ", ".join(missing))
     return sources
 
 
@@ -91,7 +90,7 @@ def main():
     except (OSError, UnicodeError, ValueError, subprocess.SubprocessError) as error:
         print(f"Static analysis failed: {error}", file=sys.stderr)
         print("Install: python -m pip install -r requirements-tidy.txt", file=sys.stderr)
-        print("Capture a clean build with Bear; see README.md for the commands.", file=sys.stderr)
+        print("Generate the database with: python build.py --cc clang-18 --compile-commands", file=sys.stderr)
         return 1
 
 

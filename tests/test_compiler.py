@@ -11,9 +11,9 @@ on PATH. Zig's ``cc`` subcommand is inserted automatically for assembly linking.
 Unittest selectors and options may follow, e.g. ``CompilerTests.test_demo -v``.
 ``python -m unittest discover -s tests -p test_compiler.py`` also uses defaults.
 
-All generated sources, assembly files, binaries, and compiler caches live in
-temporary directories. Every subprocess has a deadline; no frontend internals
-or harness are used. Successful cases go through --check and native compile/run; a separate
+All generated sources, assembly files, and binaries live in temporary directories.
+Compiler caches use inherited Zig cache paths or private temporary fallbacks.
+Every subprocess has a deadline; no frontend internals or harness are used. Successful cases go through --check and native compile/run; a separate
 round-trip test assembles --emit-asm output and links build/runtime.o with the
 selected toolchain. No generated C or runtime C source is compiled.
 """
@@ -28,6 +28,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -342,9 +343,9 @@ class CompilerTests(unittest.TestCase):
         self.generated = self.work / "generated program.s"
         self.environment = os.environ.copy()
         self.environment.pop("RUNTIME", None)
-        # Share expensive toolchain builds, not sources or test outputs.
-        self.environment["ZIG_GLOBAL_CACHE_DIR"] = str(self.cache_work / "zig-global-cache")
-        self.environment["ZIG_LOCAL_CACHE_DIR"] = str(self.cache_work / "zig-local-cache")
+        # Reuse warmed caches when provided; otherwise share private class caches.
+        self.environment.setdefault("ZIG_GLOBAL_CACHE_DIR", str(self.cache_work / "zig-global-cache"))
+        self.environment.setdefault("ZIG_LOCAL_CACHE_DIR", str(self.cache_work / "zig-local-cache"))
         self.environment["TMP"] = self.environment["TEMP"] = self.environment["TMPDIR"] = str(self.work)
 
     def invoke(self, arguments, *, stdin="", timeout=COMPILE_TIMEOUT):
@@ -720,6 +721,36 @@ class CompilerTests(unittest.TestCase):
         self.assertTrue(tree.is_file(), "Legacy parse-menu option did not write its tree")
         self.assertGreater(tree.stat().st_size, 0)
 
+    def test_legacy_comment_removal(self):
+        self.write_source("% discard_comment\n" + main_program(statements="write(1); % discard_inline"))
+        tree = self.work / "unused tree.txt"
+        result = self.invoke([self.compiler, "--legacy", self.source, tree], stdin="1\n0\n")
+        self.assert_success(result)
+        self.assertNotIn("discard_comment", result.stdout)
+        self.assertNotIn("discard_inline", result.stdout)
+        self.assertIn("write(1);", result.stdout)
+        self.assert_work_files(self.source)
+
+    def test_legacy_token_display(self):
+        self.write_source(main_program(statements="write(1);"))
+        tree = self.work / "unused tree.txt"
+        result = self.invoke([self.compiler, "--legacy", self.source, tree], stdin="2\n0\n")
+        self.assert_success(result)
+        self.assertIn("TK_MAIN", result.stdout)
+        self.assertIn("TK_RETURN", result.stdout)
+        self.assert_work_files(self.source)
+
+    def test_legacy_timing(self):
+        self.write_source(main_program(statements="write(1);"))
+        tree = self.work / "timed tree.txt"
+        result = self.invoke([self.compiler, "--legacy", self.source, tree], stdin="4\n0\n")
+        self.assert_success(result)
+        self.assertIn("Frontend CPU time:", result.stdout)
+        self.assertNotIn("Parsing successful", result.stdout)
+        self.assertTrue(tree.is_file())
+        self.assertGreater(tree.stat().st_size, 0)
+        self.assert_work_files(self.source, tree)
+
     def test_invalid_integer_input(self):
         self.compile_source(main_program("type int : b2;", "read(b2); write(b2);"))
         for value in ("", "abc", "1.5", "12junk", "9223372036854775808",
@@ -738,6 +769,32 @@ class CompilerTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("runtime error", result.stderr.lower())
                 self.assertIn("input", result.stderr.lower())
+
+
+class CacheEnvironmentTests(unittest.TestCase):
+    def test_cache_environment_policy(self):
+        with tempfile.TemporaryDirectory(prefix="compiler-cache-policy-") as temporary:
+            cache_work = Path(temporary)
+            provided = {
+                "ZIG_GLOBAL_CACHE_DIR": str(cache_work / "warmed global cache"),
+                "ZIG_LOCAL_CACHE_DIR": str(cache_work / "warmed local cache"),
+            }
+            defaults = {
+                "ZIG_GLOBAL_CACHE_DIR": str(cache_work / "zig-global-cache"),
+                "ZIG_LOCAL_CACHE_DIR": str(cache_work / "zig-local-cache"),
+            }
+            for keys in ((), tuple(provided), ("ZIG_GLOBAL_CACHE_DIR",), ("ZIG_LOCAL_CACHE_DIR",)):
+                environment = {key: provided[key] for key in keys}
+                with self.subTest(provided=keys), patch.dict(os.environ, environment, clear=True):
+                    case = CompilerTests("test_demo")
+                    case.cache_work = cache_work
+                    try:
+                        case.setUp()
+                        for key, fallback in defaults.items():
+                            self.assertEqual(case.environment[key], environment.get(key, fallback))
+                        self.assertEqual(dict(os.environ), environment)
+                    finally:
+                        case.doCleanups()
 
 
 def install_cases():

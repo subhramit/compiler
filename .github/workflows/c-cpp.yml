@@ -46,16 +46,15 @@ jobs:
       - name: Install analysis build tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes clang-18 bear make
+          sudo apt-get install --yes clang-18
       - name: Install pinned clang-tidy
         run: python -m pip install --disable-pip-version-check --no-input -r requirements-tidy.txt
-      - name: Test static-analysis runner
-        run: python -m unittest discover -s tests -p test_tidy.py
-      - name: Capture the actual compilation commands
+      - name: Test build and static-analysis tooling
         run: |
-          make clean
-          mkdir -p build
-          bear --output build/compile_commands.json -- make CC=clang-18 -j2
+          python -m unittest discover -s tests -p test_build.py
+          python -m unittest discover -s tests -p test_tidy.py
+      - name: Build compiler and write native Clang commands
+        run: python build.py --cc clang-18 --compile-commands
       - name: Analyze C sources and project headers
         run: python scripts/tidy.py
 
@@ -101,10 +100,23 @@ jobs:
         with:
           python-version: "3.12"
           architecture: x64
+      - name: Configure job-local Zig caches
+        run: |
+          >> "%GITHUB_ENV%" echo ZIG_GLOBAL_CACHE_DIR=%RUNNER_TEMP%\zig-global-cache
+          >> "%GITHUB_ENV%" echo ZIG_LOCAL_CACHE_DIR=%RUNNER_TEMP%\zig-local-cache
       - name: Install pinned Zig toolchain
         run: python -m pip install --disable-pip-version-check --no-input --target build/toolchain ziglang==0.17.1
       - name: Build compiler and assembly runtime
         run: call build.cmd "%CD%\build\toolchain\ziglang\zig.exe"
+      - name: Warm assembler and linker caches
+        timeout-minutes: 8
+        run: |
+          build\compiler.exe tests\programs\demo.txt -o build\ci-demo.exe
+          if errorlevel 1 exit /b 1
+          build\compiler.exe --emit-asm tests\programs\demo.txt -o build\ci-demo.s
+          if errorlevel 1 exit /b 1
+          build\toolchain\ziglang\zig.exe cc -x assembler build\ci-demo.s -x none build\runtime.o -lm -o build\ci-demo-roundtrip.exe
+          if errorlevel 1 exit /b 1
       - name: Test lexer and parser
         run: python src/parser/test_frontend.py build\toolchain\ziglang\zig.exe
       - name: Test assembly backend and executable production

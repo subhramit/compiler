@@ -33,7 +33,7 @@ class TidyTests(unittest.TestCase):
             source.write_text("int example(void) { return 0; }\n", encoding="utf-8")
         self.version = (ROOT / "requirements-tidy.txt").read_text().strip().split("==")[1]
         (self.root / "requirements-tidy.txt").write_text(f"clang-tidy=={self.version}\n")
-        self.names = b"driver.c\0src/worker.c\0"
+
         self.entries = [
             {"directory": str(self.root), "file": "driver.c",
              "arguments": ["clang", "-std=c11", "-c", "driver.c"]},
@@ -46,8 +46,7 @@ class TidyTests(unittest.TestCase):
         self.database.write_text(json.dumps(entries), encoding="utf-8")
 
     def load_sources(self):
-        with mock.patch.object(TIDY.subprocess, "check_output", return_value=self.names):
-            return TIDY.load_sources(self.database, self.root)
+        return TIDY.load_sources(self.database, self.root)
 
     def test_relative_absolute_and_assembly_entries(self):
         self.entries[0]["file"] = str(self.sources[0])
@@ -56,15 +55,31 @@ class TidyTests(unittest.TestCase):
         self.write_entries(self.entries)
         self.assertEqual(self.load_sources(), self.sources)
 
-    def test_missing_source_is_rejected(self):
+    def test_new_source_without_database_entry_is_rejected(self):
         self.write_entries(self.entries[:1])
-        with self.assertRaisesRegex(ValueError, "missing tracked C files:.*worker.c"):
+        with self.assertRaisesRegex(ValueError, "missing project C files:.*worker.c"):
             self.load_sources()
 
-    def test_empty_tracked_source_list_is_rejected(self):
-        with mock.patch.object(TIDY.subprocess, "check_output", return_value=b""):
-            with self.assertRaisesRegex(ValueError, "no tracked C"):
-                TIDY.load_sources(self.database, self.root)
+    def test_nested_new_module_is_discovered(self):
+        source = self.root / "src/codegen/new.c"
+        source.parent.mkdir(parents=True)
+        source.write_text("int fresh(void) { return 0; }\n")
+        with self.assertRaisesRegex(ValueError, "missing project C files:.*new.c"):
+            self.load_sources()
+        self.entries.append({"directory": str(self.root), "file": str(source),
+                             "arguments": ["clang", "-c", str(source)]})
+        self.write_entries(self.entries)
+        self.assertEqual(set(self.load_sources()), set(self.sources + [source]))
+
+    def test_generated_build_sources_are_excluded(self):
+        (self.build / "generated.c").write_text("int scratch(void) { return 0; }\n")
+        self.assertEqual(self.load_sources(), self.sources)
+
+    def test_empty_source_tree_is_rejected(self):
+        for source in self.sources:
+            source.unlink()
+        with self.assertRaisesRegex(ValueError, "no project C"):
+            TIDY.load_sources(self.database, self.root)
 
     def test_malformed_database_is_rejected(self):
         for entries in ({}, [None], [{"file": "driver.c"}],

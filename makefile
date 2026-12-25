@@ -6,8 +6,8 @@ ifeq ($(OS),Windows_NT)
 EXEEXT = .exe
 endif
 
-SOURCES = driver.c src/lexer/lexer.c src/parser/parser.c src/compiler/compiler.c src/platform/platform.c
-HEADERS = $(wildcard src/lexer/*.h src/parser/*.h src/compiler/*.h src/compiler/*.inc src/platform/*.h)
+SOURCES = driver.c $(sort $(wildcard src/*/*.c))
+HEADERS = $(sort $(wildcard src/*/*.h))
 TARGET = build/compiler$(EXEEXT)
 
 .PHONY: all clean test

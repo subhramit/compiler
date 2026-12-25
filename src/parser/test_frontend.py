@@ -7,6 +7,7 @@ CFLAGS overrides the default C11 warning flags, including for both harness build
 
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -15,12 +16,14 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS = r'''
 #include "src/parser/parser.h"
+#include "src/lexer/lexer.h"
+#include <stdlib.h>
+#include <string.h>
 /* Regression checks must remain active with release-mode compiler flags. */
 #undef NDEBUG
 #include <assert.h>
 #include <math.h>
 
-bool shouldPrint = false;
 
 static void checkNode(pTreeNode *node) {
     assert(node && node->symbol && node->lineNumber > 0);
@@ -33,20 +36,36 @@ static void checkNode(pTreeNode *node) {
 
 int main(int argc, char **argv) {
     assert(argc == 3);
+    if (!strcmp(argv[1], "owned")) {
+        FILE *fp = fopen(argv[2], "rb");
+        assert(fp);
+        linkedList *first = getAllTokens(fp);
+        fclose(fp);
+        fp = fopen(argv[2], "rb");
+        assert(fp);
+        linkedList *second = getAllTokens(fp);
+        fclose(fp);
+        assert(first && second && first->head && second->head);
+        assert(first->head->STE != second->head->STE);
+        char name[TOKEN_LEXEME_CAPACITY];
+        strcpy(name, first->head->STE->lexeme);
+        freeTokenList(first);
+        assert(!strcmp(name, second->head->STE->lexeme));
+        freeTokenList(second);
+        freeTokenList(NULL);
+        return 0;
+    }
     if (!strcmp(argv[1], "lex")) {
         FILE *fp = fopen(argv[2], "rb");
         assert(fp);
         linkedList *tokens = getAllTokens(fp);
         assert(tokens);
         fclose(fp);
-        for (tokenInfo *node = tokens->head; node;) {
+        for (tokenInfo *node = tokens->head; node; node = node->next) {
             printf("%s|%s|%.17g\n", tokenToString[node->STE->tokenType],
                    node->STE->lexeme, node->STE->valueIfNumber);
-            tokenInfo *next = node->next;
-            free(node);
-            node = next;
         }
-        free(tokens);
+        freeTokenList(tokens);
         return 0;
     }
     int expectValid = atoi(argv[1]);
@@ -76,15 +95,32 @@ def main():
         source = work / "harness.c"
         binary = work / ("frontend.exe" if os.name == "nt" else "frontend")
         source.write_text(HARNESS)
+        tool = [compiler, *(["cc"] if Path(compiler).stem.lower() == "zig" else [])]
         command = [
-            compiler, *(["cc"] if Path(compiler).stem.lower() == "zig" else []),
+            *tool,
             *flags, f"-I{ROOT}", str(source),
-            str(ROOT / "src/lexer/lexer.c"), str(ROOT / "src/parser/parser.c"),
+            *(str(path) for module in ("lexer", "parser")
+              for path in sorted((ROOT / "src" / module).glob("*.c"))),
             "-lm", "-o", str(binary),
         ]
         subprocess.run(command + [f'-DCOMPILER_ROOT="{ROOT.as_posix()}"'],
                        check=True, timeout=120)
 
+        headers = sorted((ROOT / "src").rglob("*.h"))
+        for index, header in enumerate(headers):
+            include = header.relative_to(ROOT).as_posix()
+            source.write_text(f'#include "{include}"\n#include "{include}"\n'
+                              'int main(void) { return 0; }\n')
+            subprocess.run(tool + flags + [f"-I{ROOT}", "-c", str(source),
+                           "-o", str(work / f"header-{index}.o")],
+                           check=True, timeout=60)
+        source.write_text(HARNESS)
+        for path in (ROOT / "src").rglob("*"):
+            if path.suffix in (".c", ".h"):
+                includes = re.findall(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]',
+                                      path.read_text(), flags=re.MULTILINE)
+                assert not any(Path(name).suffix in (".c", ".inc") for name in includes), path
+        print(f"Standalone include guards checked for {len(headers)} module headers.")
         checks = 0
 
         def run(mode, path, cwd=work):
@@ -102,6 +138,9 @@ def main():
         run(0, work / "missing.txt")
 
         valid = b"_main\nreturn;\nend"
+        owner_fixture = work / "ownership.txt"
+        owner_fixture.write_bytes(valid)
+        run("owned", owner_fixture)
         cases = [
             (valid, True), (valid + b" % no final newline", True),
             (valid + b"\n\n", True), (b"", False), (b"% only comment", False),

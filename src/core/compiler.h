@@ -2,7 +2,8 @@
 #define POST_PARSER_COMPILER_H
 
 #include <stdio.h>
-#include "../parser/parserDef.h"
+
+typedef struct pTree pTree;
 
 /* Borrow tree; emit native-host x86-64 GAS Intel assembly to output.
  * Link the result with the prebuilt runtime object. _WIN32 selects Win64 COFF;
