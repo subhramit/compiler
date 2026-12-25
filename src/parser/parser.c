@@ -269,6 +269,23 @@ NonTerminal getNonTerminalFromString(char *str) {
     return NT_NOT_FOUND;
 }
 
+static void freeGrammarRule(grammarRule *rule) {
+    if (!rule)
+        return;
+    if (rule->rhs) {
+        symbolListNode *node = rule->rhs->head;
+        while (node) {
+            symbolListNode *next = node->next;
+            free(node->symb);
+            free(node);
+            node = next;
+        }
+        free(rule->rhs);
+    }
+    free(rule->lhs);
+    free(rule);
+}
+
 void readGrammar(void) {
     // Reads the grammar from the input file grammar.txt and stores in an array of structs
 
@@ -276,16 +293,7 @@ void readGrammar(void) {
         return;
     /* A failed grammar read must not leave rules to append on a retry. */
     for (int i = 0; i < numOfRules; ++i) {
-        symbolListNode *node = Grammar[i]->rhs->head;
-        while (node) {
-            symbolListNode *next = node->next;
-            free(node->symb);
-            free(node);
-            node = next;
-        }
-        free(Grammar[i]->rhs);
-        free(Grammar[i]->lhs);
-        free(Grammar[i]);
+        freeGrammarRule(Grammar[i]);
         Grammar[i] = NULL;
     }
     numOfRules = 0;
@@ -299,6 +307,7 @@ void readGrammar(void) {
         fprintf(stderr, "Could not open src/parser/grammar.txt (cwd or COMPILER_ROOT)\n");
         return;
     }
+    grammarRule *gRule = NULL;
     char *oneTok;
     for (; fgets(buff, MAX_RULE_LENGTH, fp);) {
         // printf("io\n"); fflush(stdout);
@@ -307,23 +316,25 @@ void readGrammar(void) {
             continue;
         if (numOfRules >= MAX_GRAMMAR_RULES || getNonTerminalFromString(oneTok) == NT_NOT_FOUND) {
             fprintf(stderr, "Invalid grammar rule or too many grammar rules\n");
-            fclose(fp);
-            return;
+            goto grammarFailure;
         }
 
-        grammarRule *gRule = (grammarRule *)malloc(sizeof(grammarRule));
+        gRule = (grammarRule *)malloc(sizeof(grammarRule));
         if (!gRule) {
             printf("Could not allocate memory for rule\n");
-            return;
+            goto grammarFailure;
         }
+        gRule->rhs = NULL;
         gRule->lhs = (grammarSymbol *)malloc(sizeof(grammarSymbol));
         if (!(gRule->lhs)) {
             printf("Could not allocate memory for grammar symbol\n");
-            return;
+            goto grammarFailure;
         }
         gRule->lhs->isNonTerminal = true;
         gRule->lhs->tOrNt.nt = getNonTerminalFromString(oneTok);
         gRule->rhs = createSymbolList();
+        if (!gRule->rhs)
+            goto grammarFailure;
 
         oneTok = strtok(NULL, " \t\n\r");
 
@@ -332,7 +343,7 @@ void readGrammar(void) {
             grammarSymbol *gsym = (grammarSymbol *)malloc(sizeof(grammarSymbol));
             if (!gsym) {
                 printf("Could not allocate memory for rhs grammar symbol\n");
-                break;
+                goto grammarFailure;
             }
             if (oneTok[0] == '<') {
                 gsym->isNonTerminal = true;
@@ -341,8 +352,8 @@ void readGrammar(void) {
                 char tmp[TOKEN_NAME_LENGTH] = "TK_";
                 if (strlen(oneTok) + 4 > sizeof(tmp)) {
                     fprintf(stderr, "Grammar token name is too long\n");
-                    fclose(fp);
-                    return;
+                    free(gsym);
+                    goto grammarFailure;
                 }
                 strcat(tmp, oneTok);
                 gsym->isNonTerminal = false;
@@ -352,22 +363,30 @@ void readGrammar(void) {
                 (!gsym->isNonTerminal && gsym->tOrNt.t == TK_NOT_FOUND)) {
                 fprintf(stderr, "Unknown grammar symbol: %s\n", oneTok);
                 free(gsym);
-                fclose(fp);
-                return;
+                goto grammarFailure;
             }
             symbolListNode *rhsNode = createSymbolListNode(gsym);
+            if (!rhsNode) {
+                free(gsym);
+                goto grammarFailure;
+            }
             insertSymbolListNode(gRule->rhs, rhsNode);
 
             oneTok = strtok(NULL, " \t\n\r");
         }
         if (!gRule->rhs->head) {
             fprintf(stderr, "Grammar rule has an empty RHS\n");
-            fclose(fp);
-            return;
+            goto grammarFailure;
         }
         Grammar[numOfRules++] = gRule;
+        gRule = NULL;
     }
     grmRead = !ferror(fp) && numOfRules > 0;
+    fclose(fp);
+    return;
+
+grammarFailure:
+    freeGrammarRule(gRule);
     fclose(fp);
 }
 
@@ -471,12 +490,11 @@ ffRhs *getFirstOfRhs(symbolList *grhs) {
             }
         }
     }
-    if (ritr == NULL && hasEps) {
+    if (ritr == NULL && hasEps && !existsInRhs(res, EPS)) {
         ffRhsNode *vvtmp = (ffRhsNode *)malloc(sizeof(ffRhsNode));
         vvtmp->next = NULL;
         vvtmp->tk = EPS;
-        if (!existsInRhs(res, EPS))
-            insertFfRhsNode(res, vvtmp);
+        insertFfRhsNode(res, vvtmp);
     }
     return res;
 }
@@ -802,7 +820,7 @@ void computeFollowSets(void) {
                     if (felItr->tk == EPS)
                         continue;
                     if (!existsInRhs(AutoFollow[rhsItr->symb->tOrNt.nt], felItr->tk)) {
-                        ffRhsNode *vvvt = (ffRhsNode *)malloc(sizeof(ffRhs));
+                        ffRhsNode *vvvt = (ffRhsNode *)malloc(sizeof(*vvvt));
                         vvvt->next = NULL;
                         vvvt->tk = felItr->tk;
                         insertFfRhsNode(AutoFollow[rhsItr->symb->tOrNt.nt], vvvt);
@@ -814,7 +832,7 @@ void computeFollowSets(void) {
                     ffRhsNode *flwItr;
                     for (flwItr = AutoFollow[currLhs]->head; flwItr; flwItr = flwItr->next) {
                         if (!existsInRhs(AutoFollow[rhsItr->symb->tOrNt.nt], flwItr->tk)) {
-                            ffRhsNode *avt = (ffRhsNode *)malloc(sizeof(ffRhs));
+                            ffRhsNode *avt = (ffRhsNode *)malloc(sizeof(*avt));
                             avt->next = NULL;
                             avt->tk = flwItr->tk;
                             insertFfRhsNode(AutoFollow[rhsItr->symb->tOrNt.nt], avt);

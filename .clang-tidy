@@ -1,0 +1,15 @@
+Checks: >-
+  -*,
+  clang-analyzer-core.*,
+  clang-analyzer-unix.Malloc,
+  clang-analyzer-unix.MallocSizeof,
+  clang-analyzer-unix.cstring.*,
+  bugprone-sizeof-expression,
+  bugprone-suspicious-memset-usage,
+  bugprone-suspicious-memory-comparison,
+  bugprone-string-integer-assignment,
+  bugprone-undefined-memory-manipulation
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*'
+SystemHeaders: false
+FormatStyle: file

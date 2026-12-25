@@ -114,7 +114,7 @@ struct Ctx {
     FILE *out;
 };
 
-static void fail(Ctx *c, int line, const char *fmt, ...) {
+static _Noreturn void fail(Ctx *c, int line, const char *fmt, ...) {
     va_list ap;
     fprintf(stderr, "compiler: ");
     if (line > 0)
@@ -797,8 +797,8 @@ static void markRef(Expr *e, unsigned char *bits) {
     Path *p;
     Ty *t = e->sym->type;
     int off = e->sym->offset;
-    Ty *unions[CC_MAX_DEPTH];
-    int bases[CC_MAX_DEPTH], members[CC_MAX_DEPTH], preserved[CC_MAX_DEPTH], n = 0, i;
+    Field *members[CC_MAX_DEPTH];
+    int bases[CC_MAX_DEPTH], preserved[CC_MAX_DEPTH], n = 0, i;
     if (e->sym->global)
         return;
     /* Entering a different member invalidates proofs about old union storage. */
@@ -809,9 +809,8 @@ static void markRef(Expr *e, unsigned char *bits) {
         if (t->kind == TY_UNION) {
             Field *other;
             preserved[n] = bits[off] && bits[off + 1];
-            unions[n] = t;
             bases[n] = off;
-            members[n++] = f->id;
+            members[n++] = f;
             for (other = t->fields; other; other = other->next)
                 if (other != f)
                     memset(bits + off + other->offset, 0, (size_t)other->type->slots);
@@ -823,10 +822,7 @@ static void markRef(Expr *e, unsigned char *bits) {
     }
     setInitialized(t, bits + off);
     for (i = n - 1; i >= 0; --i) {
-        Field *f;
-        for (f = unions[i]->fields; f; f = f->next)
-            if (f->id == members[i])
-                break;
+        Field *f = members[i];
         bits[bases[i]] =
             (unsigned char)(preserved[i] || initialized(f->type, bits + bases[i] + f->offset));
     }

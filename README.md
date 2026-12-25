@@ -419,6 +419,25 @@ The check reports formatting differences; `--fix` applies them to tracked C file
 
 Formatting preserves include order and existing control-flow structure.
 
+### C static analysis
+
+Clang-tidy **18.1.8**, matching the pinned clang-format release, checks all tracked C translation units and their project headers, including `assembly.inc`. The curated `.clang-tidy` checks cover null and uninitialized accesses, allocation ownership and sizes, C string operations, and suspicious memory expressions. Enabled diagnostics are treated as errors.
+
+On Ubuntu, capture the actual compiler commands from a clean build with Bear, then run the analysis:
+
+```sh
+sudo apt-get install clang-18 bear make
+python -m pip install -r requirements-tidy.txt
+make clean
+mkdir -p build
+bear --output build/compile_commands.json -- make CC=clang-18 -j2
+python scripts/tidy.py
+```
+
+The compilation database supplies the real C standard, preprocessor definitions, include paths, and target-platform macros. Recapture it after changing the build configuration. `--build-dir` selects another database directory, and `--clang-tidy` selects the analyzer executable; the runner verifies the pinned version and requires database coverage for every tracked C source.
+
+CI captures this database and runs static analysis as a separate Linux job. Runner tests can also be run with `python -m unittest discover -s tests -p test_tidy.py`.
+
 ### Legacy frontend menu
 
 ```sh
